@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "accentbridge"
+version = "0.1.0"
+description = "Real-time accent conversion to a virtual microphone (prototype)"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24",
+    "soxr>=0.3",
+    "soundfile>=0.12",
+    "sounddevice>=0.4.6",
+]
+
+[project.optional-dependencies]
+cascade = ["faster-whisper>=1.0", "piper-tts>=1.2"]
+onnx = ["onnxruntime>=1.17"]
+dev = ["pytest", "onnx", "onnxruntime"]
+
+[project.scripts]
+accentbridge = "accentbridge.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+accentbridge = ["ui.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
