@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AccentBridge</title>
+<style>
+  :root{--bg:#0f1115;--card:#171a21;--fg:#e8eaf0;--mut:#8b92a5;--acc:#5b8cff;--ok:#3ecf8e;--bad:#ff6b6b;--line:#262b36}
+  @media (prefers-color-scheme:light){:root{--bg:#f4f5f8;--card:#fff;--fg:#14171f;--mut:#5d6578;--line:#e1e4ea}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;display:flex;justify-content:center;padding:32px 16px}
+  main{width:100%;max-width:520px}
+  h1{font-size:20px;margin:0 0 4px} .sub{color:var(--mut);margin:0 0 20px;font-size:13px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+  label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px} label:first-child{margin-top:0}
+  select,input[type=text]{width:100%;padding:9px 10px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit}
+  .hint{font-size:12px;color:var(--mut);margin-top:4px}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:11px 18px;background:var(--acc);color:#fff;cursor:pointer;width:100%}
+  button.stop{background:var(--bad)} button:disabled{opacity:.55;cursor:default}
+  .switch{position:relative;width:46px;height:26px;flex:none}
+  .switch input{opacity:0;width:0;height:0}
+  .slider{position:absolute;inset:0;background:var(--line);border-radius:26px;transition:.15s;cursor:pointer}
+  .slider:before{content:"";position:absolute;height:20px;width:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+  input:checked+.slider{background:var(--ok)} input:checked+.slider:before{transform:translateX(20px)}
+  .meter{height:8px;background:var(--line);border-radius:8px;overflow:hidden;margin:6px 0 12px}
+  .meter i{display:block;height:100%;width:0;background:var(--acc);transition:width .12s}
+  .meter.out i{background:var(--ok)}
+  .stat{display:flex;justify-content:space-between;font-size:13px;color:var(--mut)}
+  #msg{min-height:20px;font-size:13px;margin-top:10px} #msg.err{color:var(--bad)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mut);margin-right:6px}
+  .dot.on{background:var(--ok)}
+  .hide{display:none}
+  #text{font-size:13px;color:var(--mut);margin-top:8px;font-style:italic;min-height:18px}
+</style>
+</head>
+<body>
+<main>
+  <h1>AccentBridge</h1>
+  <p class="sub">Your mic &rarr; accent conversion &rarr; a virtual microphone. Pick that virtual mic inside Zoom, Meet or Teams.</p>
+
+  <div class="card">
+    <label for="inp">Your microphone</label>
+    <select id="inp"></select>
+    <label for="out">Virtual microphone (output)</label>
+    <select id="out"></select>
+    <div class="hint" id="outhint"></div>
+
+    <label for="engine">Engine</label>
+    <select id="engine">
+      <option value="cascade">Speech &rarr; text &rarr; speech (works today, ~1-2 s delay)</option>
+      <option value="krisp">Krisp Accent Conversion SDK (needs Krisp's SDK + .kef model)</option>
+      <option value="onnx">Streaming ONNX model (bring your own)</option>
+      <option value="passthrough">Passthrough (test routing)</option>
+    </select>
+    <div id="opt-cascade">
+      <label for="voice">Target accent / voice</label><select id="voice"></select>
+      <label for="asr">Recognition model</label><select id="asr"></select>
+      <div style="height:10px"></div>
+      <button id="dlbtn" type="button" style="background:var(--line);color:var(--fg)">Download models now (optional)</button>
+      <div class="hint" id="dl"></div>
+    </div>
+    <div id="opt-onnx" class="hide">
+      <label for="model">Model file (.onnx, or Krisp's .kef)</label><input type="text" id="model" placeholder="C:\path\to\accent_model.kef">
+      <div class="hint">Krisp's SDK and model are licensed by Krisp; see the README for how to request access.</div>
+    </div>
+    <div style="height:14px"></div>
+    <button id="go">Start</button>
+    <div id="msg"></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div><strong>Accent conversion</strong><div class="hint">Off = your normal voice passes straight through</div></div>
+      <label class="switch"><input type="checkbox" id="conv" checked disabled><span class="slider"></span></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stat"><span><span class="dot" id="dot"></span><span id="status">Stopped</span></span><span id="lat"></span></div>
+    <label>You</label><div class="meter"><i id="m_in"></i></div>
+    <label>Output</label><div class="meter out"><i id="m_out"></i></div>
+    <div id="text"></div>
+  </div>
+</main>
+<script>
+const TOKEN="__TOKEN__";
+const $=id=>document.getElementById(id);
+async function api(path,body){
+  const r=await fetch(path,{method:body===undefined?'GET':'POST',
+    headers:{'X-AB-Token':TOKEN,'Content-Type':'application/json'},
+    body:body===undefined?undefined:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error||r.statusText);
+  return j;
+}
+function fill(sel,items,label,val){
+  sel.textContent='';
+  for(const it of items){const o=document.createElement('option');o.value=val(it);o.textContent=label(it);sel.appendChild(o);}
+}
+function msg(t,err){const m=$('msg');m.textContent=t||'';m.className=err?'err':'';}
+function showOpts(){const e=$('engine').value;
+  $('opt-cascade').classList.toggle('hide',e!=='cascade');
+  $('opt-onnx').classList.toggle('hide',e!=='onnx'&&e!=='krisp');}
+let running=false;
+const pct=db=>Math.max(0,Math.min(100,(db+60)/60*100))+'%';
+
+async function init(){
+  try{
+    const [opt,dev]=await Promise.all([api('/api/options'),api('/api/devices')]);
+    fill($('voice'),opt.voices,v=>v,v=>v);
+    fill($('asr'),opt.asr_models,v=>v,v=>v); $('asr').value='base.en';
+    const ins=[{index:'',name:'System default microphone'}].concat(dev.inputs);
+    fill($('inp'),ins,d=>d.index===''?d.name:`${d.name} (${d.hostapi})`,d=>d.index);
+    const outs=[{index:'',name:'— choose a virtual microphone —'}].concat(dev.outputs);
+    fill($('out'),outs,d=>d.index===''?d.name:`${d.name} (${d.hostapi})`,d=>d.index);
+    if(dev.suggested_output!==null) $('out').value=dev.suggested_output;
+    else $('outhint').textContent='No virtual microphone detected. Run "accentbridge setup" for install steps.';
+    const l=opt.last||{};
+    if(l.engine){$('engine').value=l.engine;}
+    if(l.options&&l.options.voice) $('voice').value=l.options.voice;
+    if(l.options&&l.options.asr_model) $('asr').value=l.options.asr_model;
+    if(l.options&&l.options.model_path) $('model').value=l.options.model_path;
+    showOpts();
+  }catch(e){msg(e.message,true);}
+}
+$('engine').addEventListener('change',showOpts);
+
+$('go').addEventListener('click',async()=>{
+  $('go').disabled=true;
+  try{
+    if(running){await api('/api/stop',{});}
+    else{
+      const engine=$('engine').value;let options={};
+      if(engine==='cascade')options={voice:$('voice').value,asr_model:$('asr').value};
+      if(engine==='onnx'||engine==='krisp')options={model_path:$('model').value};
+      msg(engine==='cascade'?'Starting. The very first start downloads about 200 MB of models, so give it a few minutes…':'Starting…');
+      await api('/api/start',{input:$('inp').value,output:$('out').value,engine,options,bypass:false});
+      msg('');
+    }
+  }catch(e){msg(e.message,true);}
+  $('go').disabled=false;
+});
+$('dlbtn').addEventListener('click',async()=>{
+  try{await api('/api/download',{voice:$('voice').value,asr:$('asr').value});}catch(e){$('dl').textContent=e.message;}
+});
+$('conv').addEventListener('change',async()=>{
+  try{await api('/api/bypass',{on:!$('conv').checked});}catch(e){msg(e.message,true);}
+});
+
+async function poll(){
+  try{
+    const s=await api('/api/state');
+    running=!!s.running;
+    $('go').textContent=running?'Stop':'Start';$('go').className=running?'stop':'';
+    $('conv').disabled=!running;
+    if(running){$('conv').checked=!s.bypass;}
+    $('dot').className='dot'+(running?' on':'');
+    $('status').textContent=running?(s.bypass?'Running — passing your voice through':'Running — converting'):'Stopped';
+    $('lat').textContent=running?`~${s.latency_ms} ms delay`:'';
+    $('m_in').style.width=running?pct(s.in_db):'0';$('m_out').style.width=running?pct(s.out_db):'0';
+    if(s.download!==undefined&&s.download!=='')$('dl').textContent=s.download;
+    const info=s.engine_info||{};
+    $('text').textContent=info.text?`Heard: “${info.text}”`:(info.error||s.error||'');
+  }catch(e){}
+  setTimeout(poll,500);
+}
+init();poll();
+</script>
+</body>
+</html>

@@ -20,6 +20,7 @@ in the environment where this was built, so no real model has been run end to en
 | Engine | What it does | Your voice kept? | Delay | Status |
 |---|---|---|---|---|
 | `cascade` | Whisper recognises your words, Piper says them in a US or UK voice | No (synthetic voice) | about 1 to 2 s after each phrase | Code written against the real libraries and tested with stand-in models. **Untested with the real models.** |
+| `krisp` | Runs Krisp's licensed Accent Conversion SDK (see below) | Yes | about 240 ms (Krisp's published figure) | Adapter written from Krisp's public Python example; tested only against a stand-in module. **Needs SDK access from Krisp; the real SDK has never been run here.** |
 | `onnx` | Runs a streaming model you supply, frame in and frame out (this is how Krisp works) | Yes, if the model does | 20 ms plus compute | Plumbing tested with a generated model. **No trained model is included.** |
 | `passthrough` | Unchanged audio | Yes | about 0 | Tested. Use it to check your routing. |
 
@@ -55,6 +56,36 @@ converted voice does not leak back into your real mic.
 **Try it without a call:** `accentbridge file in.wav out.wav --engine cascade` converts a
 recording offline, so you can hear the result before using it live.
 
+## Using Krisp's SDK (`krisp` engine)
+
+Krisp sells accent conversion as an SDK, and it is not self-serve: you request access at
+<https://krisp.ai/developers/>, and Krisp supplies the Python package (`krisp_audio`), a model
+file (`.kef`) and the licence terms. Nothing from Krisp is included here. Once you have them:
+
+```bash
+pip install <the krisp wheel they send you>
+accentbridge run --engine krisp --model C:\path\to\accent_model.kef
+```
+
+In the control panel pick **Krisp Accent Conversion SDK** and enter the `.kef` path. To bundle
+the SDK in the `.exe`, install it before running `build_exe.bat`.
+
+The adapter follows the example in Krisp's own SDK post. That example leaves some values
+unspecified, so rate and frame settings are matched by number among the SDK's enum members, and
+`process(frame)` is assumed to take and return a float32 frame. If the real SDK differs, only
+`_make_session` and `_process_frame` in `engines/krisp.py` need changing, and a mismatch shows up
+as a clear error rather than bad audio.
+
+## Free ONNX models
+
+No ready-made, free, real-time accent-conversion ONNX model that fits the contract above is
+available to download. What exists is research, mostly without downloadable weights: a 2025
+streaming accent-conversion model from KIT and CMU (about 0.8 s latency), the PHONOS system
+(under 241 ms, on a GPU), and a 2024 non-autoregressive model exported to ONNX at 52 ms. Treat
+those as starting points for training your own, not files you can drop in. Do not substitute a
+generic voice-changer (RVC-style) model: it swaps your voice for someone else's instead of
+changing your accent. For something free that works now, use the `cascade` engine.
+
 ## Windows .exe
 
 A PyInstaller build turns the app into a folder you can double-click:
@@ -74,7 +105,7 @@ Things to know:
 
 - **Size:** about 600 MB unpacked, because the Whisper and ONNX runtimes are inside.
 - **Models are not bundled.** On first run choose the *cascade* engine and click
-  **Download models** in the panel (needs internet; about 200 MB).
+  **Start**; it downloads them automatically (needs internet; about 200 MB, first start only).
 - **The virtual microphone is separate.** Install VB-CABLE once; its licence does not allow
   bundling it.
 - **Windows SmartScreen** will warn about an unsigned app ("Windows protected your PC").
@@ -115,7 +146,7 @@ well below 1.0).
 pip install -e ".[dev]" && pytest
 ```
 
-28 tests cover the ring buffer, resampler, phrase segmentation, both engines (with stand-in
+36 tests cover the ring buffer, resampler, phrase segmentation, both engines (with stand-in
 speech models and a generated ONNX model), the full pipeline with rate conversion between
 devices, the control panel's security checks, the sound-card layer (against a fake
 `sounddevice`), and the CLI. Measured on a 2-core sandbox: the pipeline overhead is under 1%
@@ -155,5 +186,5 @@ src/accentbridge/
   launcher.py      double-click entry point (no arguments = open the panel)
 packaging/         PyInstaller spec, build_exe.bat, entry script
 .github/workflows/ build-windows.yml  (builds the .exe on GitHub's Windows runners)
-tests/             28 tests, no hardware or models required
+tests/             36 tests, no hardware or models required
 ```
