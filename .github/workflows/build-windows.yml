@@ -1,0 +1,29 @@
+name: Build Windows app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install ".[cascade,dev]" pyinstaller
+      - name: Test
+        run: python -m pytest -q
+      - name: Build exe
+        run: pyinstaller --noconfirm packaging/accentbridge.spec
+      - name: Smoke test the frozen app
+        run: dist/AccentBridge/AccentBridge.exe doctor
+      - name: Zip
+        run: Compress-Archive -Path dist/AccentBridge -DestinationPath AccentBridge-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AccentBridge-windows
+          path: AccentBridge-windows.zip
